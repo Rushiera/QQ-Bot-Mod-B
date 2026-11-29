@@ -7,8 +7,6 @@ const $ = (selector) => document.querySelector(selector);
 
 const logBuffer = [];
 const LOG_MAX = 800;
-let currentWebuiPort = 6099;
-let webuiLoaded = false;
 
 /**
  * 调用接口。
@@ -39,25 +37,6 @@ function switchView(name) {
   for (const view of document.querySelectorAll('.view')) {
     view.classList.toggle('active', view.id === `view-${name}`);
   }
-  if (name === 'webui') {
-    // 懒加载：首次切到该标签才请求；若上次加载失败（frame 没拿到 src）则重试。
-    // 控制台不可达时不把整页顶回概览——失败只留在这个标签页里，靠「刷新」按钮重试。
-    const frame = $('#webui-frame');
-    if (!webuiLoaded || !frame?.getAttribute('src')) loadWebui();
-  }
-}
-
-/**
- * 加载协议端控制台页面（懒加载：首次切到该标签才请求）。
- *
- * @param {string} [route] 控制台内的路由（如 `qq_login` 登录页）
- * @returns {void}
- */
-function loadWebui(route = '') {
-  const frame = $('#webui-frame');
-  if (!frame) return;
-  webuiLoaded = true;
-  frame.src = `http://127.0.0.1:${currentWebuiPort}/webui/${route ? `#/${route}` : ''}`;
 }
 
 /**
@@ -99,16 +78,7 @@ async function refreshStatus() {
   $('#ov-version').textContent = status.app?.version ?? '-';
   $('#ov-shelldir').textContent = status.napcat?.shellDir ?? '-';
 
-  if (status.napcat?.webui?.port) {
-    currentWebuiPort = status.napcat.webui.port;
-  }
-  $('#webui-hint').textContent = napcatRunning
-    ? '协议端控制台（登录 / 配置 / 状态）'
-    : '协议端未运行——启动后此处可用';
 }
-
-/** 已存账号下拉的当前选项签名（避免每次刷新重建选项）。 */
-let quickOptions = '';
 
 /** 登录面连续取数失败次数——单次失败不改显示，避免状态位在「已登录 / 未登录」间来回闪。 */
 let loginFailures = 0;
@@ -142,7 +112,6 @@ async function refreshLogin() {
     if (loginFailures < 2) return;
     const hint = data === null ? '界面接口无响应' : (data?.error || data?.status?.message || '协议端未就绪');
     $('#ov-qq-error').textContent = `连接中…（${hint}）`;
-    $('#btn-qq-quick').disabled = true;
     $('#btn-qq-scan').disabled = true;
     return;
   }
@@ -152,24 +121,41 @@ async function refreshLogin() {
   $('#ov-qq-phase').textContent = state.loginPhase || '-';
   $('#ov-qq-error').textContent = state.loginError || '-';
 
-  const uins = Array.isArray(data?.quick) ? data.quick : [];
-  const signature = uins.join(',');
-  if (signature !== quickOptions) {
-    quickOptions = signature;
-    const select = $('#qq-uin');
-    const previous = select.value;
-    select.textContent = '';
-    for (const uin of uins) {
-      const option = document.createElement('option');
-      option.value = uin;
-      option.textContent = uin;
-      select.appendChild(option);
-    }
-    if (uins.includes(previous)) select.value = previous;
+  if (state.isLogin) {
+    $('#qq-qr-box').hidden = true;
+    $('#btn-qq-qr-refresh').hidden = true;
   }
 
-  $('#btn-qq-quick').disabled = !reachable || uins.length === 0;
   $('#btn-qq-scan').disabled = !reachable;
+}
+
+/**
+ * 拉取并显示 QQ 登录二维码（单体直出，不经过协议端 WebUI 账户）。
+ *
+ * @returns {Promise<void>} 完成
+ */
+async function showQrcode() {
+  const box = $('#qq-qr-box');
+  const img = $('#qq-qr-img');
+  const refresh = $('#btn-qq-qr-refresh');
+  if (!box || !img) return;
+  try {
+    const data = await api('/api/qq/qrcode');
+    if (data?.loggedIn) {
+      box.hidden = true;
+      if (refresh) refresh.hidden = true;
+      return;
+    }
+    if (!data?.ok || !data.image) {
+      $('#ov-qq-error').textContent = data?.error || '二维码不可用';
+      return;
+    }
+    img.src = data.image;
+    box.hidden = false;
+    if (refresh) refresh.hidden = false;
+  } catch {
+    $('#ov-qq-error').textContent = '二维码接口无响应';
+  }
 }
 
 /**
@@ -273,30 +259,9 @@ function bindEvents() {
     await refreshStatus();
   });
 
-  $('#btn-webui-reload').addEventListener('click', () => loadWebui());
-  $('#btn-webui-login').addEventListener('click', () => loadWebui('qq_login'));
-  $('#btn-webui-open').addEventListener('click', () => {
-    window.open(`http://127.0.0.1:${currentWebuiPort}/webui/`, '_blank');
-  });
-
-  $('#btn-qq-quick').addEventListener('click', async (event) => {
-    const button = event.currentTarget;
-    const uin = $('#qq-uin').value;
-    if (!uin) return;
-    button.disabled = true;
-    button.textContent = '登录中…';
-    try {
-      await api('/api/qq/login/quick', { method: 'POST', body: { uin } });
-    } catch { /* 结果由刷新反映 */ }
-    button.textContent = '快速登录';
-    setTimeout(refreshLogin, 2000);
-  });
-
-  // 扫码登录：切到控制台页并直达协议端登录页（二维码由协议端自己渲染）
-  $('#btn-qq-scan').addEventListener('click', () => {
-    switchView('webui');
-    loadWebui('qq_login');
-  });
+  // 扫码登录：单体直出二维码（不跳协议端 WebUI，不需要 WebUI 账户）
+  $('#btn-qq-scan').addEventListener('click', () => { showQrcode(); });
+  $('#btn-qq-qr-refresh').addEventListener('click', () => { showQrcode(); });
 
   const clearBtn = $('#btn-log-clear');
   if (clearBtn) {

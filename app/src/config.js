@@ -31,8 +31,10 @@ const DEFAULTS = {
     // 点关闭时最小化到托盘（默认开：协议端与机器人要继续跑，关窗不等于退出）
     closeToTray: true
   },
+  // 协议端 = NapCat-M v4.18.45 Node 版（自带 QQ 9.9.31-49738，node.exe 直连 wrapper.node，
+  // 不启 QQ.exe、不注入、不改 qqnt.json）。旧注入目录只作回滚点，不再被拉起。
   napcat: {
-    shellDir: path.join(PROJECT_DIR, 'runtime', 'NapCat', 'NapCat.52230.Shell'),
+    shellDir: path.join(PROJECT_DIR, '..', 'tools', 'work', 'napcat-m-runtime'),
     uin: '2405997337'
   },
   onebot: {

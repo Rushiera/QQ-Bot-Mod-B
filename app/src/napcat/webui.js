@@ -5,7 +5,7 @@
 //       本文件不另立一份同名参数。
 
 import crypto from 'node:crypto';
-import { readWebui } from './shell.js';
+import { readWebui, writeWebuiPassword } from './shell.js';
 
 /** 凭据缓存时长（毫秒）——过期后重新登录取新凭据。 */
 const CREDENTIAL_TTL_MS = 10 * 60 * 1000;
@@ -45,19 +45,21 @@ export function createWebuiClient({ layout, log }) {
    */
   async function login({ attempts = 1, delayMs = 0, force = false } = {}) {
     const webui = readWebui(layout);
-    if (!webui.token) {
-      log.warn('webui', '协议端未配置 WebUI 访问密钥，无法自动登录');
+    // NapCat-M 的 WebUI 认证：username + sha256(password + ".napcat")（token 字段是旧版兼容）。
+    const secret = webui.password || webui.token;
+    if (!secret) {
+      log.warn('webui', '协议端未配置 WebUI 密码 / 访问密钥，无法自动登录');
       return '';
     }
     if (!force && credential && Date.now() - credentialAt < CREDENTIAL_TTL_MS) return credential;
 
-    const hash = crypto.createHash('sha256').update(`${webui.token}.napcat`).digest('hex');
+    const hash = crypto.createHash('sha256').update(`${secret}.napcat`).digest('hex');
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
       try {
         const response = await fetch(`http://127.0.0.1:${webui.port}/api/auth/login`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ hash, totpCode: '' }),
+          body: JSON.stringify({ username: webui.username, hash, totpCode: '' }),
           signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
         });
         const data = await response.json();
@@ -116,7 +118,11 @@ export function createWebuiClient({ layout, log }) {
 
     let token = auth ? await login() : '';
     let result = await send(token);
-    if (auth && result.status === 401) {
+    // 协议端重启会换 JWT 密钥：旧 credential 的失败形态是 HTTP 200 + body code=-1 Unauthorized，
+    // 不能只看 401——两种都清缓存重登一次（不无限重试）。
+    const unauthorized = result.status === 401
+      || (Number(result.data?.code) === -1 && /unauthorized/i.test(String(result.data?.message ?? '')));
+    if (auth && unauthorized) {
       credential = '';
       credentialAt = 0;
       token = await login({ force: true });
@@ -141,26 +147,57 @@ export function createWebuiClient({ layout, log }) {
   }
 
   /**
-   * 读已存快速登录账号列表。
+   * 生成 WebUI 密码（协议端规则：≤12 位、必须含字母与数字）。
    *
-   * @returns {Promise<object>} { code, message, uins }
+   * @returns {string} 密码
    */
-  async function quickLoginList() {
-    const { data } = await call('/api/QQLogin/GetQuickLoginList', { method: 'GET' });
-    const list = Array.isArray(data?.data) ? data.data : [];
-    return { code: Number(data?.code ?? -1), message: String(data?.message ?? ''), uins: list.map((item) => String(item)) };
+  function generateManagedPassword() {
+    const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+    const digits = '23456789';
+    const arr = [];
+    for (let i = 0; i < 10; i += 1) arr.push(letters[crypto.randomInt(letters.length)]);
+    arr.push(digits[crypto.randomInt(digits.length)]);
+    arr.push(digits[crypto.randomInt(digits.length)]);
+    for (let i = arr.length - 1; i > 0; i -= 1) {
+      const j = crypto.randomInt(i + 1);
+      const tmp = arr[i];
+      arr[i] = arr[j];
+      arr[j] = tmp;
+    }
+    return arr.join('');
   }
 
   /**
-   * 对指定账号发起快速登录。
+   * 确保 WebUI 账户可用（密码由本程序管理，不向人索取、不让人参与改密）。
    *
-   * @param {string} uin 账号
-   * @returns {Promise<object>} { code, message }
+   * 三种情况：密码缺失 → 生成随机密码写盘（协议端重启后生效）；
+   * 强制改密 → 调协议端改密接口换随机密码并写盘（即时生效）；正常 → 不动。
+   *
+   * @returns {Promise<object>} { changed, restartRequired?, error? }
    */
-  async function quickLogin(uin) {
-    const { data } = await call('/api/QQLogin/SetQuickLogin', { body: { uin: String(uin) } });
-    return { code: Number(data?.code ?? -1), message: String(data?.message ?? '') };
+  async function ensureManagedPassword() {
+    const webui = readWebui(layout);
+    if (!webui.password) {
+      const next = generateManagedPassword();
+      writeWebuiPassword(layout, next);
+      log.info('webui', 'WebUI 密码为空——已生成随机密码并由本程序管理（协议端重启后生效）');
+      return { changed: true, restartRequired: true };
+    }
+    if (!webui.passwordChangeRequired) return { changed: false };
+    const next = generateManagedPassword();
+    const { status, data } = await call('/api/auth/update_password', {
+      body: { oldPassword: webui.password, newPassword: next }
+    });
+    if (status !== 200 || data?.code !== 0) {
+      log.warn('webui', `WebUI 自动改密失败（HTTP ${status}）：${data?.message ?? '未知原因'}——保留原密码`);
+      return { changed: false, error: String(data?.message ?? `HTTP ${status}`) };
+    }
+    writeWebuiPassword(layout, next);
+    credential = '';
+    credentialAt = 0;
+    log.info('webui', 'WebUI 强制改密已由本程序完成（新密码由本程序管理）');
+    return { changed: true };
   }
 
-  return { login, call, loginStatus, quickLoginList, quickLogin };
+  return { login, call, loginStatus, ensureManagedPassword };
 }

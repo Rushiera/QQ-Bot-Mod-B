@@ -19,6 +19,7 @@ import { createBusinessClient, createBusinessHub } from './business.js';
 import { createHotReload } from './hotreload.js';
 import { createNavigator } from './navigator/index.js';
 import { createLoginWatch } from './incident/login-watch.js';
+import qrcode from 'qrcode-generator';
 
 /**
  * 创建应用实例。
@@ -139,18 +140,26 @@ export async function createApp() {
       ...createBusinessProxy({ business, log, token: config.business.token }),
       'POST /api/napcat/start': async () => ({ body: await napcat.start() }),
       'POST /api/napcat/stop': async () => ({ body: await napcat.stop() }),
-      // QQ 登录面——账号掉登录后的恢复入口（状态 / 已存账号 / 快速登录）
+      // QQ 登录面——只读状态；扫码入口走协议端自己的 WebUI（6099）。
+      // 🔴 快速登录永久禁用：不提供「已存账号」列表，也不提供快速登录接口。
       'GET /api/qq/login': async () => {
         const state = await webuiApi.loginStatus();
-        const quick = state.code === 0 ? await webuiApi.quickLoginList() : { uins: [] };
-        return { body: { ok: state.code === 0, status: state, quick: quick.uins } };
+        return { body: { ok: state.code === 0, status: state } };
       },
-      'POST /api/qq/login/quick': async ({ body }) => {
-        const uin = String(body?.uin ?? config.napcat.uin ?? '').trim();
-        if (!uin) return { body: { ok: false, error: '缺少账号' } };
-        const result = await webuiApi.quickLogin(uin);
-        log.info('webui', `快速登录请求（${uin}）：${result.code === 0 ? '已受理' : (result.message || '失败')}`);
-        return { body: { ok: result.code === 0, result } };
+      // 二维码直出——用户只拿手机 QQ 扫，不需要登录协议端 WebUI
+      'GET /api/qq/qrcode': async () => {
+        const state = await webuiApi.loginStatus();
+        if (state.code !== 0) return { body: { ok: false, error: state.message || '协议端未就绪' } };
+        if (state.state?.isLogin) return { body: { ok: true, loggedIn: true } };
+        const res = await webuiApi.call('/api/QQLogin/GetQQLoginQrcode');
+        const url = String(res.data?.data?.qrcode ?? '');
+        if (res.status !== 200 || !url) {
+          return { body: { ok: false, error: res.data?.message || '二维码不可用' } };
+        }
+        const qr = qrcode(0, 'M');
+        qr.addData(url);
+        qr.make();
+        return { body: { ok: true, loggedIn: false, url, image: qr.createDataURL(6, 4) } };
       },
       'POST /api/onebot/connect': async () => {
         onebot.connect();
@@ -248,6 +257,14 @@ export async function createApp() {
       })
       : Promise.resolve({ ok: true, skipped: true });
     napcatReady
+      .then(async () => {
+        // WebUI 账户由本程序管理——不向人索取密码、不让人参与强制改密
+        try {
+          await webuiApi.ensureManagedPassword();
+        } catch (error) {
+          log.warn('webui', `WebUI 账户自管检查失败：${error?.message ?? error}`);
+        }
+      })
       .then(() => companion.ensure())
       .catch((error) => log.error('app', `业务面拉起失败：${error?.message ?? error}`));
 

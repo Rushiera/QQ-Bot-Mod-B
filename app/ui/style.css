@@ -1403,3 +1403,8 @@ body.navx-dragging .navx-catframe { pointer-events: none; }
 }
 .member-table tr:last-child td { border-bottom: none; }
 .member-table td:last-child { white-space: nowrap; }
+
+/* QQ 登录二维码（单体直出——不依赖协议端 WebUI 账户） */
+.qq-qr { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.qq-qr img { width: 220px; height: 220px; image-rendering: pixelated; background: #fff; padding: 8px; border-radius: 8px; }
+.qq-qr .hint { margin: 0; font-size: 12px; color: #888; max-width: 260px; }

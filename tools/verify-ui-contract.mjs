@@ -65,11 +65,11 @@ const UI_MEMBERS = ['api', '$', '$$', 'el', 'esc', 'fmtTime', 'fmtNum', 'fmtByte
 /**
  * index.html 期望值（口径见 `log §九十二` + 2026-11-02 页签合并：
  * 原 13 页签 − 插件页 − 群名单页签 = 11 → 「日志」并入概览、「本地设置」
- * 并入业务设置 = 9 页签；2026-11-09 领航员页改由 `views/navigator.js` 接管
+ * 并入业务设置 = 9 页签；2026-11-30 撤「协议端控制台」iframe 页签（协议端页由 3280 概览承担）→ 8 页签；2026-11-09 领航员页改由 `views/navigator.js` 接管
  * （原手写 HTML 段清空）→ 视图脚本 9 个，含 app.js 共 10 个 script）。
  * 🔴 改界面结构时同步本值——三条断言就是页面结构的守门。
  */
-const EXPECT = { tabs: 9, viewScripts: 9, scripts: 10 };
+const EXPECT = { tabs: 8, viewScripts: 9, scripts: 10 };
 
 const GROUPS = {
   files: '① 文件在盘',

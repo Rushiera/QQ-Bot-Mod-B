@@ -8,7 +8,7 @@ param(
     [Parameter(Mandatory = $true)][string]$ShellDir
 )
 
-$procs = Get-CimInstance Win32_Process -Filter "Name='QQ.exe' or Name='NapCatWinBootMain.exe'" |
+$procs = Get-CimInstance Win32_Process -Filter "Name='QQ.exe' or Name='NapCatWinBootMain.exe' or Name='node.exe'" |
     Where-Object { $_.CommandLine -like "*$ShellDir*" } |
     Select-Object ProcessId, Name
 

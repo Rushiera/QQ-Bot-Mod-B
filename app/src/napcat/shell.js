@@ -16,10 +16,23 @@ import path from 'node:path';
  * @returns {object} 各文件绝对路径
  */
 export function createShellLayout(shellDir, uin) {
-  const configDir = path.join(shellDir, 'config');
+  // 两代布局并存：旧注入版 <root>/config · <root>/logs（只在回滚点）；
+  // Node 版 <root>/napcat/config · <root>/napcat/logs（NapCat-M 运行时根）。
+  const legacyConfig = path.join(shellDir, 'config');
+  const nodeConfig = path.join(shellDir, 'napcat', 'config');
+  const configDir = fs.existsSync(legacyConfig) ? legacyConfig
+    : (fs.existsSync(nodeConfig) ? nodeConfig : legacyConfig);
+  const legacyLogs = path.join(shellDir, 'logs');
+  const nodeLogs = path.join(shellDir, 'napcat', 'logs');
+  const logsDir = fs.existsSync(legacyLogs) ? legacyLogs
+    : (fs.existsSync(nodeLogs) ? nodeLogs : legacyLogs);
   return {
     dir: shellDir,
     uin,
+    // Node 版入口（host.js 只用这两个）；launcher 等字段保留给旧版回滚参照
+    nodeExe: path.join(shellDir, 'node.exe'),
+    runtimeEntry: path.join(shellDir, 'index.js'),
+    shimEntry: path.join(shellDir, 'index.mjs'),
     launcher: path.join(shellDir, 'NapCatWinBootMain.exe'),
     qqExe: path.join(shellDir, 'QQ.exe'),
     hookDll: path.join(shellDir, 'NapCatWinBootHook.dll'),
@@ -27,7 +40,7 @@ export function createShellLayout(shellDir, uin) {
     loadScript: path.join(shellDir, 'loadNapCat.js'),
     patchPackage: path.join(shellDir, 'qqnt.json'),
     configDir,
-    logsDir: path.join(shellDir, 'logs'),
+    logsDir,
     webuiFile: path.join(configDir, 'webui.json'),
     napcatFile: path.join(configDir, 'napcat.json'),
     accountFile: path.join(configDir, `napcat_${uin}.json`),
@@ -82,8 +95,25 @@ export function readWebui(layout) {
     host: String(raw.host || '127.0.0.1'),
     port: Number(raw.port) || 6099,
     token: String(raw.token || ''),
+    username: String(raw.username || 'napcat'),
+    password: String(raw.password || ''),
+    passwordChangeRequired: !!raw.passwordChangeRequired,
     disabled: !!raw.disableWebUI
   };
+}
+
+/**
+ * 写 WebUI 密码（密码由本程序管理：随机生成、不向人展示）。
+ *
+ * @param {object} layout 布局
+ * @param {string} password 新密码（明文，落协议端自己的配置文件）
+ * @returns {void}
+ */
+export function writeWebuiPassword(layout, password) {
+  const raw = readJson(layout.webuiFile);
+  raw.password = password;
+  raw.passwordChangeRequired = false;
+  writeJson(layout.webuiFile, raw);
 }
 
 /**

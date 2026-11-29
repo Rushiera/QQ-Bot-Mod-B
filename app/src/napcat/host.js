@@ -4,6 +4,7 @@
 // 边界：只按命令行归属与端口定位本项目的协议端进程——绝不按进程名乱杀（本机另有日常 QQ）。
 
 import { spawn, exec } from 'node:child_process';
+import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -174,22 +175,30 @@ export function createNapcatHost({ layout, log, quietConsole = true, fileLog = t
         log.info('napcat', '已打开协议端文件日志（fileLog=true）');
       }
 
-      child = spawn(layout.launcher, [layout.qqExe, layout.hookDll, '-q', layout.uin], {
+      // 🔴 协议端 = NapCat-M v4.18.45 Node 版：node.exe 直连 wrapper.node，不注入、不改 qqnt.json。
+      // 旧注入版（NapCatWinBootMain.exe + QQ.exe + 快速登录参数）永久退役——这里只接受 Node 运行时；
+      // 缺件时明确报错，不静默回落到旧路径（硬约束：永不启用快速登录）。
+      const nodeExe = layout.nodeExe;
+      const entry = fs.existsSync(layout.runtimeEntry) ? layout.runtimeEntry : layout.shimEntry;
+      if (!fs.existsSync(nodeExe) || !fs.existsSync(entry)) {
+        throw new Error(`协议端运行时缺件：${nodeExe} / ${entry}（检查 napcat.shellDir）`);
+      }
+      child = spawn(nodeExe, [entry], {
         cwd: layout.dir,
         windowsHide: true,
         detached: true,
         stdio: 'ignore',
         env: {
           ...process.env,
-          NAPCAT_PATCH_PACKAGE: layout.patchPackage,
-          NAPCAT_LOAD_PATH: layout.loadScript,
-          NAPCAT_INJECT_PATH: layout.hookDll,
-          NAPCAT_LAUNCHER_PATH: layout.launcher,
-          NAPCAT_MAIN_PATH: layout.mainScript
+          // 🔴 永久禁用快速登录：清空继承来的 quick 凭据，并禁用 bypass 组（配置被删时 schema 默认全 true）
+          NAPCAT_QUICK_ACCOUNT: '',
+          NAPCAT_QUICK_PASSWORD: '',
+          NAPCAT_QUICK_PASSWORD_MD5: '',
+          NAPCAT_DISABLE_BYPASS: '1'
         }
       });
       child.unref();
-      log.info('napcat', `已拉起协议端（pid=${child.pid}）`);
+      log.info('napcat', `已拉起协议端 NapCat-M（pid=${child.pid}，无窗口）`);
 
       // 等待 WebUI 就绪的同时反复隐藏协议端自建的控制台窗口（黑窗口随进程出现）
       let hidden = 0;

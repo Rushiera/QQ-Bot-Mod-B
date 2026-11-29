@@ -52,7 +52,9 @@ const DEFAULTS = {
   // 业务伴生进程（QQ Agent）——入口换成自研单体后，业务面由本应用按需拉起。
   // exe / cwd 都显式给出：绝不让它继承本应用的 cwd（判例 2026-10-10 工作目录钉死）。
   companion: {
-    enabled: true,
+    // 🔴 2026-11-30 Rushiera 定：关闭业务伴生进程（原版 `_unpack\QQ Agent.exe`）。
+    // 业务面改用 app/src/business/ 那套 node 实现；要回退把 enabled 改回 true 即可。
+    enabled: false,
     exe: path.join(PROJECT_DIR, '_unpack', 'QQ Agent.exe'),
     cwd: path.join(PROJECT_DIR, '_unpack')
   },
